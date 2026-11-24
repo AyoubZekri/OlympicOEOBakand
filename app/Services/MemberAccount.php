@@ -10,8 +10,8 @@ use Illuminate\Support\Str;
 
 /**
  * Every member has a user account (users table, linked by individuals.user_id):
- *   - email: the member's email, or a generated one when the member has none
- *   - password: always random, kept with an encrypted copy so it can be shown and handed over from the users page
+ *   - email: the member's email, or a generated one (member<id>@oeo.com) when the member has none
+ *   - password: random unless one is chosen (a role's window), kept with an encrypted copy so it can be shown and handed over from the users page
  *   - no role
  * The account's name and email follow the member when the member is edited, and the member follows the account.
  * Deleting a member deletes its account (unless that loses history, see deleteFor); deleting an account keeps the member.
@@ -19,7 +19,17 @@ use Illuminate\Support\Str;
 class MemberAccount
 {
     /** Domain of the generated emails, for members without an email */
-    public const GENERATED_DOMAIN = 'members.olympic-oeo.local';
+    public const GENERATED_DOMAIN = 'oeo.com';
+    /** The domain used before: accounts made then keep their email, still known as generated */
+    private const OLD_GENERATED_DOMAIN = 'members.olympic-oeo.local';
+
+    /** Is this one of the generated emails (not the member's own)? */
+    public static function isGenerated(?string $email): bool
+    {
+        $email = (string) $email;
+        return str_ends_with($email, '@' . self::OLD_GENERATED_DOMAIN)
+            || (bool) preg_match('/^member\d+@' . preg_quote(self::GENERATED_DOMAIN, '/') . '$/i', $email);
+    }
 
     /** Is this email already the login of another account (not this member's own)? */
     public static function emailTaken(?string $email, ?Individual $member = null): bool
@@ -88,7 +98,7 @@ class MemberAccount
                 $member->last_name = implode(' ', $words);
             }
         }
-        $member->email = str_ends_with((string) $user->email, '@' . self::GENERATED_DOMAIN) ? null : $user->email;
+        $member->email = self::isGenerated($user->email) ? null : $user->email;
         $member->saveQuietly();
     }
 

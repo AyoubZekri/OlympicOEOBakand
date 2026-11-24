@@ -132,8 +132,11 @@ class IndividualController extends Controller
             'extra_documents.*.file' => 'required|file|mimes:pdf,jpeg,png,jpg,webp|max:5120',
             'remove_documents' => 'sometimes|array',
             'remove_documents.*' => 'integer',
+            // A new password for the member's account (from a role's window); empty: unchanged
+            'password' => 'nullable|string|min:6|max:50',
         ]);
-        unset($validated['extra_documents'], $validated['remove_documents']);
+        $password = $validated['password'] ?? null;
+        unset($validated['extra_documents'], $validated['remove_documents'], $validated['password']);
 
         if ($request->hasFile('photo')) {
             $validated['photo'] = $request->file('photo')->store('photos', 'public');
@@ -155,11 +158,15 @@ class IndividualController extends Controller
             return response()->json(['message' => 'هذا البريد الإلكتروني مستعمل في حساب مستخدم آخر'], 422);
         }
 
-        DB::transaction(function () use ($individual, $validated, $request) {
+        DB::transaction(function () use ($individual, $validated, $request, $password) {
             $individual->update($validated);
             $this->saveDocuments($individual, $request);
             // The account follows the member's name and email (and is created for members added before accounts)
-            MemberAccount::sync($individual);
+            $account = MemberAccount::sync($individual);
+            if ($password) {
+                $account['user']->setPasswordWithCopy($password);
+                $account['user']->save();
+            }
         });
 
         return response()->json(['message' => 'Individual updated successfully', 'individual' => $individual->fresh(['team', 'documents'])]);
