@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Task;
 use App\Models\TaskMessage;
+use App\Models\User;
 use App\Services\ChatVersion;
 use App\Services\Push;
 use App\Services\RolePermissions;
@@ -26,13 +27,14 @@ class TaskController extends Controller
     public function mine(Request $request)
     {
         TaskSchedule::generateDue();
+        $me = (int) $request->user()->id;
         $tasks = $this->tasks()
-            ->where('assignee_id', $request->user()->id)
+            ->where(fn ($q) => $q->where('assignee_id', $me)->orWhereHas('members', fn ($m) => $m->where('users.id', $me)))
             // Unread: the messages only (a status change is not shown in the conversation)
             ->withCount(['messages as unread' => fn ($q) => $q
                 ->whereNull('task_messages.status')
-                ->where(fn ($q) => $q->whereNull('task_messages.user_id')->orWhereColumn('task_messages.user_id', '!=', 'tasks.assignee_id'))
-                ->where(fn ($q) => $q->whereNull('tasks.assignee_read_at')->orWhereColumn('task_messages.created_at', '>', 'tasks.assignee_read_at'))])
+                ->where(fn ($q) => $q->whereNull('task_messages.user_id')->orWhere('task_messages.user_id', '!=', $me))
+                ->whereRaw('task_messages.created_at > coalesce((select ta.read_at from task_assignees ta where ta.task_id = tasks.id and ta.user_id = ?), ?)', [$me, '1970-01-01 00:00:00'])])
             ->get();
 
         return response()->json(['data' => $tasks->map(fn ($t) => $this->present($t))]);
@@ -47,7 +49,7 @@ class TaskController extends Controller
         $tasks = $this->tasks()
             ->withCount(['messages as unread' => fn ($q) => $q
                 ->whereNull('task_messages.status')
-                ->whereColumn('task_messages.user_id', 'tasks.assignee_id')
+                ->whereExists(fn ($e) => $e->from('task_assignees')->whereColumn('task_assignees.task_id', 'tasks.id')->whereColumn('task_assignees.user_id', 'task_messages.user_id'))
                 ->where(fn ($q) => $q->whereNull('tasks.managers_read_at')->orWhereColumn('task_messages.created_at', '>', 'tasks.managers_read_at'))])
             ->get();
 
@@ -76,7 +78,7 @@ class TaskController extends Controller
     public function templates(Request $request)
     {
         $this->allow($request, 'view', 'appointments');
-        $templates = Task::with(['assignee:id,name', 'creator:id,name'])
+        $templates = Task::with(['assignee:id,name', 'members:users.id,users.name', 'creator:id,name'])
             ->withCount(['children as tasks_count'])
             ->where('is_template', true)
             ->latest('id')
@@ -103,12 +105,15 @@ class TaskController extends Controller
         // An appointment: the appointments' «add»; a voice note: «voice»; a task: «add»
         $this->allow($request, $kind === 'voice' ? 'voice' : 'add', $kind === 'scheduled' ? 'appointments' : 'tasks');
         $data = $this->validated($request, $kind === 'scheduled');
+        // One task (or appointment) for every member chosen: the same status and conversation for all of them
+        $members = $this->assigneeIds($request, (int) $data['assignee_id']);
 
         if ($data['kind'] === 'scheduled') {
             $task = Task::create($this->templateFields($data) + [
                 'title' => $data['title'], 'details' => $data['details'] ?? null, 'kind' => 'scheduled', 'nature' => $data['nature'],
-                'assignee_id' => $data['assignee_id'], 'created_by' => $request->user()->id, 'is_template' => true, 'status' => 'active',
+                'assignee_id' => $members[0], 'created_by' => $request->user()->id, 'is_template' => true, 'status' => 'active',
             ]);
+            $task->setMembers($members);
             // A periodic one whose day is today, or a birthday whose alert time came: its task at once
             if ($task->schedule === 'periodic' || $task->event_type === 'birthday') {
                 TaskSchedule::generateDue(true);
@@ -116,18 +121,32 @@ class TaskController extends Controller
             // A programme: its one task, made now (it shows on the home page when its alert comes)
             TaskSchedule::spawnOnce($task);
 
-            return response()->json(['data' => $this->presentTemplate($task->fresh(['assignee', 'creator'])->loadCount(['children as tasks_count']))], 201);
+            return response()->json(['data' => $this->presentTemplate($task->fresh(['assignee', 'creator', 'members'])->loadCount(['children as tasks_count']))], 201);
         }
 
         $task = Task::create([
             'title' => $data['title'], 'details' => $data['details'] ?? null, 'kind' => $data['kind'], 'nature' => $data['nature'],
-            'assignee_id' => $data['assignee_id'], 'created_by' => $request->user()->id,
+            'assignee_id' => $members[0], 'created_by' => $request->user()->id,
             'due_at' => $data['due_at'] ?? null, 'status' => 'new',
         ]);
+        $task->setMembers($members);
         $this->saveAudio($request, $task);
-        $this->pushGiven($task, $request);
+        $this->pushGiven($task, $request, $members);
 
         return response()->json(['data' => $this->present($this->tasks()->find($task->id))], 201);
+    }
+
+    /** The members a task is given to: the one chosen, and the others (assignee_ids), each once and existing */
+    private function assigneeIds(Request $request, int $first): array
+    {
+        $more = $request->input('assignee_ids', []);
+        if (is_string($more)) {
+            $more = explode(',', $more);
+        }
+        $ids = collect(is_array($more) ? $more : [])->map(fn ($v) => (int) $v)->filter()->prepend($first)->unique()->values();
+        $known = User::whereIn('id', $ids)->pluck('id')->map(fn ($v) => (int) $v)->all();
+
+        return $ids->filter(fn (int $id) => in_array($id, $known, true))->values()->all();
     }
 
     /**
@@ -152,18 +171,15 @@ class TaskController extends Controller
             ['due_at.after_or_equal' => 'آخر أجل يكون بعد التنبيه'],
         ) : [];
 
-        $fields = ['title' => $data['title'], 'details' => $data['details'] ?? null, 'nature' => $data['nature'], 'assignee_id' => $data['assignee_id']];
-        $reassigned = (int) $task->assignee_id !== (int) $data['assignee_id'];
-        if ($reassigned) {
-            // Another member: it is new to them
-            $fields += ['assignee_seen_at' => null, 'assignee_read_at' => null];
-        }
+        $members = $this->assigneeIds($request, (int) $data['assignee_id']);
+        $fields = ['title' => $data['title'], 'details' => $data['details'] ?? null, 'nature' => $data['nature']];
         if ($task->is_template) {
             $task->update($fields + $this->templateFields($data));
-            // A programme moved: its task follows (while not finished)
+            $task->setMembers($members);
+            // A programme moved: its task follows (while not finished), with its members
             TaskSchedule::spawnOnce($task->fresh());
 
-            return response()->json(['data' => $this->presentTemplate($task->fresh(['assignee', 'creator'])->loadCount(['children as tasks_count']))]);
+            return response()->json(['data' => $this->presentTemplate($task->fresh(['assignee', 'creator', 'members'])->loadCount(['children as tasks_count']))]);
         }
 
         if ($generated) {
@@ -172,10 +188,11 @@ class TaskController extends Controller
             $fields += ['kind' => $kind, 'due_at' => $kind === 'normal' ? ($data['due_at'] ?? null) : null];
         }
         $task->update($fields);
+        $added = $task->setMembers($members);
         $this->saveAudio($request, $task);
-        // Given to another member: told now (an appointment's task, once its alert time came)
-        if ($reassigned && ($task->kind !== 'scheduled' || !$task->alert_at || $task->alert_at->lte(TaskSchedule::localNow()))) {
-            $this->pushGiven($task, $request);
+        // The members added: told now (an appointment's task, once its alert time came)
+        if ($added && ($task->kind !== 'scheduled' || !$task->alert_at || $task->alert_at->lte(TaskSchedule::localNow()))) {
+            $this->pushGiven($task, $request, $added);
         }
 
         return response()->json(['data' => $this->present($this->tasks()->find($task->id))]);
@@ -184,10 +201,10 @@ class TaskController extends Controller
     private const STATUS_WORDS = ['new' => 'جديدة', 'in_progress' => 'قيد التنفيذ', 'on_hold' => 'معلّقة', 'done' => 'منجزة', 'cancelled' => 'ملغاة'];
 
     /** A task given to a member (or to another one): told on the phone, by its kind */
-    private function pushGiven(Task $task, Request $request): void
+    private function pushGiven(Task $task, Request $request, ?array $to = null): void
     {
         $title = ['urgent' => 'مهمة عاجلة', 'voice' => 'تنبيه صوتي', 'scheduled' => 'موعد'][$task->kind] ?? 'مهمة جديدة';
-        Push::send($task->assignee_id, $title, $task->title, ['task_id' => $task->id], $request->user()->id);
+        Push::send($to ?? $task->memberIds(), $title, $task->title, ['task_id' => $task->id], $request->user()->id);
     }
 
     /** A voice note's recording (sent with it, recorded again when edited): kept in public/uploads/tasks */
@@ -229,7 +246,7 @@ class TaskController extends Controller
         $task->update(['status' => $data['status'], 'done_at' => $data['status'] === 'done' ? now() : null, 'managers_read_at' => now()]);
         TaskMessage::create(['task_id' => $task->id, 'user_id' => $request->user()->id, 'status' => $data['status'], 'body' => $data['note'] ?? null]);
         ChatVersion::bump($task->id);
-        Push::send($task->assignee_id, 'تغيّرت حالة المهمة', '«' . $task->title . '»: ' . (self::STATUS_WORDS[$data['status']] ?? $data['status']), ['task_id' => $task->id], $request->user()->id);
+        Push::send($task->memberIds(), 'تغيّرت حالة المهمة', '«' . $task->title . '»: ' . (self::STATUS_WORDS[$data['status']] ?? $data['status']), ['task_id' => $task->id], $request->user()->id);
 
         return response()->json(['data' => $this->present($this->tasks()->find($task->id))]);
     }
@@ -278,8 +295,10 @@ class TaskController extends Controller
     /** The member opened the task: no longer "new" (the conversation stays unread until it is opened) */
     public function seen(Request $request)
     {
-        $task = Task::where('is_template', false)->where('assignee_id', $request->user()->id)
-            ->findOrFail($request->validate(['id' => 'required|integer'])['id']);
+        $task = Task::where('is_template', false)->findOrFail($request->validate(['id' => 'required|integer'])['id']);
+        abort_unless($task->isAssignee($request->user()), 404);
+        // Opened by me; «seen» (the management's) once one of its members opened it
+        $task->members()->wherePivotNull('seen_at')->updateExistingPivot($request->user()->id, ['seen_at' => now()]);
         if (!$task->assignee_seen_at) {
             $task->update(['assignee_seen_at' => now()]);
         }
@@ -298,6 +317,7 @@ class TaskController extends Controller
         $task = $this->reachable($request);
         $after = (int) $request->query('after', 0);
         $this->markRead($request, $task);
+        $memberIds = $task->memberIds();
         $messages = $task->messages()->with('user:id,name')->when($after > 0, fn ($q) => $q->where('id', '>', $after))->oldest('id')->get();
         $other = $task->isAssignee($request->user()) ? $task->managers_read_at : $task->assignee_read_at;
 
@@ -311,7 +331,7 @@ class TaskController extends Controller
                 'status' => $m->status,
                 'by' => $m->user?->name,
                 'mine' => (int) $m->user_id === (int) $request->user()->id,
-                'from_assignee' => $m->user_id !== null && (int) $m->user_id === (int) $task->assignee_id,
+                'from_assignee' => $m->user_id !== null && in_array((int) $m->user_id, $memberIds, true),
                 'at' => $this->local($m->created_at),
                 'ts' => $m->created_at?->getTimestampMs(),
             ]),
@@ -327,7 +347,7 @@ class TaskController extends Controller
         ChatVersion::bump($task->id);
         // Everyone in the conversation (its member, who gave it, who wrote in it), but who wrote this and who has it open
         Push::send(
-            collect([$task->assignee_id, $task->created_by])->merge($task->messages()->whereNotNull('user_id')->distinct()->pluck('user_id'))
+            collect([...$task->memberIds(), $task->created_by])->merge($task->messages()->whereNotNull('user_id')->distinct()->pluck('user_id'))
                 ->filter(fn ($id) => $id && !ChatVersion::isViewing($task->id, (int) $id)),
             'رسالة من ' . $request->user()->name,
             $data['body'],
@@ -346,7 +366,7 @@ class TaskController extends Controller
 
     private function tasks()
     {
-        return Task::with(['assignee:id,name', 'creator:id,name', 'lastMessage.user:id,name', 'template:id,schedule,event_type,repeat'])
+        return Task::with(['assignee:id,name', 'members:users.id,users.name', 'creator:id,name', 'lastMessage.user:id,name', 'template:id,schedule,event_type,repeat'])
             ->where('is_template', false)
             ->latest('id');
     }
@@ -368,6 +388,8 @@ class TaskController extends Controller
         $fresh = $task->messages()->whereNotNull('user_id')->where('user_id', '!=', $request->user()->id)
             ->when($since, fn ($q) => $q->where('created_at', '>', $since))->exists();
         if ($assignee) {
+            $task->members()->updateExistingPivot($request->user()->id, ['read_at' => now()]);
+            $task->members()->wherePivotNull('seen_at')->updateExistingPivot($request->user()->id, ['seen_at' => now()]);
             $task->update(['assignee_read_at' => now(), 'assignee_seen_at' => $task->assignee_seen_at ?? now()]);
         } else {
             $task->update(['managers_read_at' => now()]);
@@ -492,7 +514,8 @@ class TaskController extends Controller
             'template_id' => $t->template_id,
             // The event it was created for, to open it: a match / training session / meeting / trip, or the member (a birthday)
             'event' => $this->eventOf($t->source_ref),
-            'assignee' => $t->assignee ? ['id' => $t->assignee->id, 'name' => $t->assignee->name] : null,
+            'assignee' => $this->assigneeOf($t),
+            'assignees' => $this->membersOf($t),
             'created_by' => $t->creator?->name,
             'seen' => $t->assignee_seen_at !== null,
             'unread' => (int) ($t->unread ?? 0),
@@ -532,6 +555,26 @@ class TaskController extends Controller
         return in_array($parts[0], Task::EVENTS, true) && ctype_digit($parts[1] ?? '') ? ['type' => $parts[0], 'id' => (int) $parts[1]] : null;
     }
 
+    /** Its members, the first one first */
+    private function membersOf(Task $t): array
+    {
+        $list = $t->relationLoaded('members') ? $t->members : $t->members()->get();
+        $list = $list->sortBy(fn ($u) => (int) $u->id === (int) $t->assignee_id ? 0 : 1)->values();
+        if ($list->isEmpty() && $t->assignee) {
+            $list = collect([$t->assignee]);
+        }
+
+        return $list->map(fn ($u) => ['id' => $u->id, 'name' => $u->name])->all();
+    }
+
+    /** Who does it: its first member's id, all of them named («أحمد، سارة») */
+    private function assigneeOf(Task $t): ?array
+    {
+        $members = $this->membersOf($t);
+
+        return $members ? ['id' => $members[0]['id'], 'name' => implode('، ', array_column($members, 'name'))] : null;
+    }
+
     private function presentTemplate(Task $t): array
     {
         return [
@@ -547,7 +590,8 @@ class TaskController extends Controller
             'alert_offset' => $t->alert_offset,
             'due_offset' => $t->due_offset,
             'status' => $t->status,
-            'assignee' => $t->assignee ? ['id' => $t->assignee->id, 'name' => $t->assignee->name] : null,
+            'assignee' => $this->assigneeOf($t),
+            'assignees' => $this->membersOf($t),
             'created_by' => $t->creator?->name,
             'tasks_count' => (int) ($t->tasks_count ?? 0),
             'created_at' => $this->local($t->created_at),
