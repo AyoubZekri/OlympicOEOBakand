@@ -87,13 +87,13 @@ class TaskController extends Controller
         return response()->json(['data' => $templates->map(fn ($t) => $this->presentTemplate($t))]);
     }
 
-    /** Who a task can be given to: the members with an account */
+    /** Who a task can be given to: the members with an account, not the players */
     public function users(Request $request)
     {
         $user = $request->user();
         abort_unless(collect([['tasks', 'add'], ['tasks', 'voice'], ['tasks', 'edit'], ['appointments', 'add'], ['appointments', 'edit']])
             ->contains(fn ($p) => RolePermissions::can($user, ...$p)), 403, 'ليست لديك صلاحية');
-        $users = \App\Models\User::orderBy('name')->get(['id', 'name']);
+        $users = \App\Models\User::whereDoesntHave('individual', fn ($q) => $q->where('type', 'player'))->orderBy('name')->get(['id', 'name']);
 
         return response()->json(['data' => $users->map(fn ($u) => ['id' => $u->id, 'name' => $u->name])]);
     }
