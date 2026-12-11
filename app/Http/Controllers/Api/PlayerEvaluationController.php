@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Individual;
 use App\Models\PlayerEvaluation;
 use App\Services\RolePermissions;
+use App\Services\Supervisors;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -19,7 +20,7 @@ class PlayerEvaluationController extends Controller
             ->when($player !== null && $player !== '', fn ($q) => $q->where('player_id', (int) $player))
             ->orderBy('id', 'desc')->get();
         
-        $data = $evaluations->map(function ($evaluation) {
+        $data = $evaluations->map(function ($evaluation) use ($request) {
             return [
                 'id' => (string) $evaluation->id,
                 'playerId' => (string) $evaluation->player_id,
@@ -42,6 +43,8 @@ class PlayerEvaluationController extends Controller
                 'weaknesses' => $evaluation->weaknesses ?? '',
                 'recommendation' => $evaluation->recommendation ?? '',
                 'createdAt' => $evaluation->created_at ? date('Y-m-d', strtotime($evaluation->created_at)) : '',
+                // Anyone but a supervisor: edited or deleted until then only (ms)
+                'editableUntil' => Supervisors::editableUntil($request->user(), $evaluation->created_at),
             ];
         });
 
@@ -139,6 +142,9 @@ class PlayerEvaluationController extends Controller
                       ($validated['scoreMatchPerformance'] ?? 0) + 
                       ($validated['scoreInstructions'] ?? 0) + 
                       ($validated['scoreBehavior'] ?? 0);
+
+        // Anyone but a supervisor: in the ten minutes after it was added only
+        Supervisors::guardEdit($request->user(), PlayerEvaluation::findOrFail($validated['id'])->created_at);
 
         try {
             $evaluation = PlayerEvaluation::findOrFail($validated['id']);
@@ -241,6 +247,8 @@ class PlayerEvaluationController extends Controller
         $validated = $request->validate([
             'id' => 'required|exists:player_evaluations,id',
         ]);
+        // Anyone but a supervisor: in the ten minutes after it was added only
+        Supervisors::guardEdit($request->user(), PlayerEvaluation::findOrFail($validated['id'])->created_at);
 
         try {
             $evaluation = PlayerEvaluation::findOrFail($validated['id']);

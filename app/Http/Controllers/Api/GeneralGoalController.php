@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\GeneralGoal;
 use App\Models\User;
 use App\Services\RolePermissions;
+use App\Services\Supervisors;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
@@ -46,6 +47,7 @@ class GeneralGoalController extends Controller
         $this->allow($request, 'edit');
         $request->validate(['id' => 'required|integer|exists:general_goals,id']);
         $goal = GeneralGoal::findOrFail($request->input('id'));
+        Supervisors::guardEdit($request->user(), $goal->created_at);
         $goal->update($this->validated($request));
 
         return response()->json(['status' => 'success', 'data' => $this->present($goal->fresh('user'))]);
@@ -55,7 +57,9 @@ class GeneralGoalController extends Controller
     {
         $this->allow($request, 'delete');
         $data = $request->validate(['id' => 'required|integer|exists:general_goals,id']);
-        GeneralGoal::whereKey($data['id'])->delete();
+        $goal = GeneralGoal::findOrFail($data['id']);
+        Supervisors::guardEdit($request->user(), $goal->created_at);
+        $goal->delete();
 
         return response()->json(['status' => 'success']);
     }
@@ -103,6 +107,8 @@ class GeneralGoalController extends Controller
             'season' => $g->season,
             'created_at' => $g->created_at?->toDateTimeString(),
             'updated_at' => $g->updated_at?->toDateTimeString(),
+            // Anyone but a supervisor: edited or deleted until then only (ms)
+            'editable_until' => Supervisors::editableUntil(request()->user(), $g->created_at),
         ];
     }
 }
