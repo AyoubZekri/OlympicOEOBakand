@@ -65,6 +65,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/tasks/delete-many', [App\Http\Controllers\Api\TaskController::class, 'destroyMany']);
     Route::post('/tasks/seen', [App\Http\Controllers\Api\TaskController::class, 'seen']);
     Route::get('/tasks/messages', [App\Http\Controllers\Api\TaskController::class, 'messages']);
+    Route::post('/tasks/messages/update', [\App\Http\Controllers\Api\TaskController::class, 'editMessage']);
+    Route::post('/tasks/messages/delete', [\App\Http\Controllers\Api\TaskController::class, 'deleteMessage']);
     Route::post('/tasks/messages/send', [App\Http\Controllers\Api\TaskController::class, 'send']);
 
     Route::get('/feedback/mine', [App\Http\Controllers\Api\MemberFeedbackController::class, 'mine']);
