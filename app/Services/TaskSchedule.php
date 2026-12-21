@@ -197,6 +197,34 @@ class TaskSchedule
         self::pushArrived();
     }
 
+    /** A voice appointment's next reminder after $now: 24 hours before, else one hour before (both passed: the last) */
+    public static function nextReminder(Carbon $start, Carbon $now): Carbon
+    {
+        foreach (Task::REMINDERS as $minutes) {
+            $at = $start->copy()->subMinutes($minutes);
+            if ($at->gt($now)) {
+                return $at;
+            }
+        }
+
+        return $start->copy()->subMinutes(Task::REMINDERS[count(Task::REMINDERS) - 1]);
+    }
+
+    /** A voice appointment's reminder: its push (when, and its time), then its next one — one hour before — as its alert */
+    private static function appointmentReminder(Task $task): void
+    {
+        $start = $task->due_at ? Carbon::parse($task->due_at->format('Y-m-d H:i:s')) : null;
+        $left = $start ? (int) round(($start->getTimestamp() - self::localNow()->getTimestamp()) / 60) : null;
+        $when = $left === null ? '' : ($left > 120 ? 'بعد 24 ساعة' : ($left > 5 ? 'بعد ساعة' : 'الآن'));
+        Push::send($task->memberIds(), 'اقترب موعد', implode(' · ', array_filter([$task->title, $when, (string) $task->event_label])), ['task_id' => $task->id]);
+        if ($start) {
+            $next = self::nextReminder($start, self::localNow());
+            if ($next->gt($task->alert_at ?? $next->copy()->subMinute())) {
+                $task->update(['alert_at' => $next->format('Y-m-d H:i:s'), 'pushed_at' => null]);
+            }
+        }
+    }
+
     /**
      * An appointment's task whose alert time came: its member is told on the phone, once. Those whose alert passed
      * more than a day ago (before the notifications existed, or missed) are only marked.
@@ -204,13 +232,20 @@ class TaskSchedule
     public static function pushArrived(): void
     {
         $now = self::localNow();
-        $tasks = Task::where('is_template', false)->where('kind', 'scheduled')->whereNull('pushed_at');
+        // An appointment's task, or a voice appointment («موعد»)
+        $tasks = Task::where('is_template', false)->whereNull('pushed_at')
+            ->where(fn ($q) => $q->where('kind', 'scheduled')->orWhere('source_ref', Task::VOICE_APPOINTMENT));
         (clone $tasks)->whereNotNull('alert_at')->where('alert_at', '<', $now->copy()->subDay())->update(['pushed_at' => now()]);
         (clone $tasks)->whereIn('status', ['new', 'in_progress', 'on_hold'])
             ->where(fn ($q) => $q->whereNull('alert_at')->orWhere('alert_at', '<=', $now))
             ->get()
             ->each(function (Task $task) {
                 $task->update(['pushed_at' => now()]);
+                // A voice appointment: «اقترب موعد» and its time; 24 hours before, then one hour before
+                if ($task->source_ref === Task::VOICE_APPOINTMENT) {
+                    self::appointmentReminder($task);
+                    return;
+                }
                 Push::send($task->memberIds(), 'موعد', $task->title . ($task->event_label ? ' · ' . $task->event_label : ''), ['task_id' => $task->id]);
             });
     }

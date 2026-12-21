@@ -927,9 +927,11 @@ class AlertRules
             }
             $due = $this->at($t['due_at'] ?? null);
             $link = "/?task={$t['id']}";
+            // A voice appointment: its own reminders (24 hours and one hour before), no «deadline near»
+            $ap = !empty($t['appointment']);
             if ($due && $due->lt($this->now)) {
-                $out[] = self::alert("task:late:{$t['id']}:{$t['due_at']}", 'تأخرت مهمة', $t['title'] ?? 'مهمة', 'آخر أجل: ' . self::when($due), $link, 'personal');
-            } elseif ($due && !empty($t['seen']) && $due->getTimestamp() - $this->now->getTimestamp() <= 3 * 3600) {
+                $out[] = self::alert("task:late:{$t['id']}:{$t['due_at']}", $ap ? 'فات الموعد' : 'تأخرت مهمة', $t['title'] ?? 'مهمة', 'آخر أجل: ' . self::when($due), $link, 'personal');
+            } elseif (!$ap && $due && !empty($t['seen']) && $due->getTimestamp() - $this->now->getTimestamp() <= 3 * 3600) {
                 $out[] = self::alert("task:due:{$t['id']}:{$t['due_at']}", 'اقترب آخر أجل مهمة', $t['title'] ?? 'مهمة', 'آخر أجل: ' . self::when($due), $link, 'personal');
             }
         }
@@ -952,13 +954,14 @@ class AlertRules
             $given = $t['assignee']['name'] ?? 'بلا مكلّف';
             $link = "/?task={$t['id']}";
             $title = $t['title'] ?? 'مهمة';
+            $ap = !empty($t['appointment']);
             if ($due && $due->lt($this->now)) {
-                $out[] = self::alert("mtask:late:{$t['id']}:{$t['due_at']}", 'مهمة متأخرة', $title, "{$given} · آخر أجل: " . self::when($due), $link, 'management');
-            } elseif (($t['kind'] ?? '') === 'scheduled' && $alertAt && $alertAt->lte($this->now)) {
+                $out[] = self::alert("mtask:late:{$t['id']}:{$t['due_at']}", $ap ? 'فات الموعد' : 'مهمة متأخرة', $title, "{$given} · آخر أجل: " . self::when($due), $link, 'management');
+            } elseif ((($t['kind'] ?? '') === 'scheduled' || $ap) && $alertAt && $alertAt->lte($this->now)) {
                 $onTheDay = $due && $due->isSameDay($this->now);
-                $out[] = self::alert("mtask:alert:{$t['id']}:{$t['alert_at']}:" . ($onTheDay ? 'day' : 'near'), $onTheDay ? 'حان موعد مهمة' : 'اقترب موعد مهمة', $title,
+                $out[] = self::alert("mtask:alert:{$t['id']}:{$t['alert_at']}:" . ($onTheDay ? 'day' : 'near'), $onTheDay ? ($ap ? 'اليوم موعد' : 'حان موعد مهمة') : ($ap ? 'اقترب موعد' : 'اقترب موعد مهمة'), $title,
                     self::join([$t['event_label'] ?? '', $given]), $link, 'management');
-            } elseif ($due && $due->getTimestamp() - $this->now->getTimestamp() <= 3 * 3600) {
+            } elseif (!$ap && $due && $due->getTimestamp() - $this->now->getTimestamp() <= 3 * 3600) {
                 $out[] = self::alert("mtask:due:{$t['id']}:{$t['due_at']}", 'اقترب آخر أجل مهمة', $title, "{$given} · آخر أجل: " . self::when($due), $link, 'management');
             }
             if (($t['kind'] ?? '') === 'urgent' && !empty($t['assignee']) && empty($t['seen']) && ($t['created_by'] ?? null) !== $myName) {
