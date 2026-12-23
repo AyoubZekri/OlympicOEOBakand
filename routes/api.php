@@ -284,6 +284,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/goals/update', [\App\Http\Controllers\Api\GeneralGoalController::class, 'update']);
     Route::post('/goals/delete', [\App\Http\Controllers\Api\GeneralGoalController::class, 'destroy']);
 
+    // The loyalty and encouragement register (سجلّ الوفاء والتحفيز)
+    Route::get('/honors', [\App\Http\Controllers\Api\HonorController::class, 'index']);
+    Route::get('/honors/options', [\App\Http\Controllers\Api\HonorController::class, 'options']);
+    Route::post('/honors/create', [\App\Http\Controllers\Api\HonorController::class, 'store']);
+    Route::post('/honors/update', [\App\Http\Controllers\Api\HonorController::class, 'update']);
+    Route::post('/honors/delete', [\App\Http\Controllers\Api\HonorController::class, 'destroy']);
+
 });
 
 use App\Http\Controllers\Api\MeetingController;

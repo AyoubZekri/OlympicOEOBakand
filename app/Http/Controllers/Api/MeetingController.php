@@ -145,6 +145,8 @@ class MeetingController extends Controller
         \DB::table('meeting_attendees')->where('meeting_id', $meeting->id)->delete();
         // Its decisions go with it (the page asked first)
         \DB::table('meeting_decisions')->where('meeting_id', $meeting->id)->delete();
+        // The honours given in it stay, on its last day
+        \DB::table('honors')->where('meeting_id', $meeting->id)->update(['honored_on' => substr((string) $meeting->date, 0, 10), 'meeting_id' => null]);
         $meeting->delete();
         return response()->json(null, 204);
     }
