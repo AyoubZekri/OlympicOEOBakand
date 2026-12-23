@@ -32,7 +32,9 @@ class AlertPusher
         'payments' => ['debts'],
         'medical-records' => ['medical'],
         'travels' => ['travels'],
-        'meetings' => ['meetings', 'absences'],
+        // A meeting moved: its honours too
+        'meetings' => ['meetings', 'absences', 'honors'],
+        'honors' => ['honors'],
         'decisions' => ['meetings'],
         'matches' => ['matches', 'absences'],
         'match-callups' => ['matches'],
@@ -174,6 +176,7 @@ class AlertPusher
             $safe('feedback', fn () => $manage && $can('feedback') ? $r->managerFeedback($list($get('/feedback'), 'data')) : []),
             $safe('debts', fn () => $manage && $can('debts') ? $r->debts($list($get('/debts'), 'data')) : []),
             $safe('debts', fn () => $manage && $can('payments') ? $r->debts($list($get('/payments/credit'), 'data')) : []),
+            $safe('honors', fn () => $manage && $can('honors') ? $r->honors($list($get('/honors'), 'data')) : []),
             $safe('medical', fn () => $can('medical') ? $r->medical($list($get('/medical-records/mine'), 'data')) : []),
             $safe('medical', fn () => $manage && $can('medical') ? $r->managerMedical($list($get('/medical-records'), 'data')) : []),
             $safe('medical', fn () => $can('medical') ? $r->medicalNotices($list($get('/medical-records/mine/notices'))) : []),

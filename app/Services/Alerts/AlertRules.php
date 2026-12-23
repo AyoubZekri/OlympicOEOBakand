@@ -867,6 +867,27 @@ class AlertRules
         return $out;
     }
 
+    // ── The loyalty and encouragement register ──
+
+    /** An honour is recalled the day before (its own day, or its meeting's), from this hour */
+    private const HONOR_HOUR = 8;
+
+    public function honors(array $honors): array
+    {
+        $out = [];
+        foreach ($honors as $h) {
+            if (!empty($h['mine']) || $this->now->hour < self::HONOR_HOUR || $this->daysTo($h['date'] ?? null) !== 1) {
+                continue;
+            }
+            $kind = ($h['kind'] ?? '') === 'motivation' ? 'تحفيز' : 'وفاء';
+            $topic = $h['meeting']['topic'] ?? '';
+            $out[] = self::alert("honor:soon:{$h['id']}:{$h['date']}", 'تكريم غداً', (string) ($h['name'] ?? ''),
+                self::join([$kind, self::clip($h['appreciation'] ?? ''), $topic ? "في اجتماع: {$topic}" : '']), "/honors?honor={$h['id']}", 'management');
+        }
+
+        return $out;
+    }
+
     // ── Members' opinions ──
 
     public function feedback(array $items): array

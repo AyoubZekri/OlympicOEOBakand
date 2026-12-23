@@ -95,6 +95,50 @@ class AlertPushTest extends TestCase
         $this->assertContains(['member-phone', 'تأخرت مهمة', "/?task={$task->id}"], $this->sent());
     }
 
+    public function test_an_honour_is_told_the_day_before_its_date_or_its_meeting(): void
+    {
+        // The days pass in this test: the token must last
+        Cache::forever('fcm.access_token', 'google-token');
+        $role = Role::create(['name' => 'مسير', 'type' => 'partial', 'permissions' => json_encode(['honors' => ['view' => true]])]);
+        $manager = User::factory()->create(['fcm_token' => 'manager-phone', 'role_id' => $role->id]);
+        $honoured = User::factory()->create(['fcm_token' => 'honoured-phone', 'role_id' => $role->id]);
+        User::factory()->create(['fcm_token' => 'member-phone']);
+        $member = \App\Models\Individual::create(['type' => 'staff', 'first_name' => 'سمير', 'last_name' => 'بلقاسم', 'user_id' => $honoured->id]);
+        AlertPusher::run();
+
+        $day = fn (int $n) => now('Africa/Algiers')->addDays($n)->toDateString();
+        $base = ['kind' => 'loyalty', 'is_member' => false, 'name' => 'مؤسسة النور', 'contribution' => 'عتاد', 'appreciation' => 'درع'];
+        $meeting = \App\Models\Meeting::create(['topic' => 'الجمعية العامة', 'date' => $day(3), 'time' => '18:00', 'location' => 'المقر']);
+        $dated = \App\Models\Honor::create(['honored_on' => $day(2)] + $base);
+        $met = \App\Models\Honor::create(['honored_on' => $day(3), 'meeting_id' => $meeting->id, 'is_member' => true, 'individual_id' => $member->id] + $base);
+        $told = fn (string $phone) => array_values(array_filter($this->sent(), fn ($s) => $s[0] === $phone));
+
+        // Two days before, and the night before from midnight: nothing yet
+        AlertPusher::run();
+        $this->travelTo(now('Africa/Algiers')->addDay()->setTime(7, 55)->utc());
+        AlertPusher::run();
+        $this->assertSame([], $this->sent());
+
+        // The day before its date, in the morning: once
+        $this->travelTo(now('Africa/Algiers')->setTime(8, 5)->utc());
+        AlertPusher::run();
+        AlertPusher::run();
+        $first = ['manager-phone', 'تكريم غداً', "/honors?honor={$dated->id}"];
+        $this->assertSame([$first], $told('manager-phone'));
+
+        // The day before the meeting: its honour; the member honoured is not told of theirs, nor who has no right
+        $this->travelTo(now('Africa/Algiers')->addDay()->utc());
+        AlertPusher::run();
+        $this->assertSame([$first, ['manager-phone', 'تكريم غداً', "/honors?honor={$met->id}"]], $told('manager-phone'));
+        $this->assertCount(1, $told('honoured-phone'));
+        $this->assertSame([], $told('member-phone'));
+
+        // On its day: nothing more
+        $this->travelTo(now('Africa/Algiers')->addDay()->utc());
+        AlertPusher::run();
+        $this->assertCount(2, $told('manager-phone'));
+    }
+
     public function test_a_chat_message_does_not_run_the_alerts(): void
     {
         $this->withoutDefer();

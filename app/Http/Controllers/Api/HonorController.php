@@ -17,7 +17,7 @@ use Illuminate\Validation\Rule;
  */
 class HonorController extends Controller
 {
-    private const WITH = ['individual:id,first_name,last_name', 'meeting:id,topic,date'];
+    private const WITH = ['individual:id,first_name,last_name,user_id', 'meeting:id,topic,date'];
 
     public function index(Request $request)
     {
@@ -136,6 +136,8 @@ class HonorController extends Controller
             'is_member' => $h->is_member,
             'individual_id' => $h->individual_id,
             'name' => $h->individual ? $this->fullName($h->individual) : $h->name,
+            // The signed-in user is the one honoured: not alerted of it before its day
+            'mine' => (bool) $h->individual?->user_id && $h->individual->user_id == request()->user()?->id,
             'contribution' => $h->contribution,
             'appreciation' => $h->appreciation,
             'date' => $meeting['date'] ?? substr((string) $h->honored_on, 0, 10),

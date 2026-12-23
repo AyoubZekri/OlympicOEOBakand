@@ -25,6 +25,7 @@ class AlertsController extends Controller
         '/debts', '/payments/credit',
         '/feedback/mine', '/feedback',
         '/tasks/mine', '/tasks',
+        '/honors',
     ];
 
     public function version()
