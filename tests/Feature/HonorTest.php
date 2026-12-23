@@ -84,6 +84,22 @@ class HonorTest extends TestCase
         $this->as($user)->getJson('/api/honors')->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.meeting', null)->assertJsonPath('data.0.date', '2026-12-12');
     }
 
+    public function test_several_are_deleted_at_once_the_late_ones_stay(): void
+    {
+        $user = $this->all();
+        $add = fn () => $this->as($user)->postJson('/api/honors/create', self::OUTSIDE)->assertCreated()->json('data.id');
+        $late = $add();
+        $this->travel(11)->minutes();
+        [$a, $b, $kept] = [$add(), $add(), $add()];
+
+        $this->as($user)->postJson('/api/honors/delete-many', ['ids' => []])->assertStatus(422);
+        $this->as($this->manager(['view' => true, 'edit' => true]))->postJson('/api/honors/delete-many', ['ids' => [$a, $b]])->assertForbidden();
+        $this->assertSame(4, Honor::count());
+
+        $this->as($user)->postJson('/api/honors/delete-many', ['ids' => [$late, $a, $b]])->assertOk()->assertJsonPath('ids', [$a, $b]);
+        $this->assertSame([$late, $kept], Honor::orderBy('id')->pluck('id')->all());
+    }
+
     public function test_each_action_needs_its_permission_and_editing_closes_after_ten_minutes(): void
     {
         $editor = $this->all();

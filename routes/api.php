@@ -290,6 +290,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/honors/create', [\App\Http\Controllers\Api\HonorController::class, 'store']);
     Route::post('/honors/update', [\App\Http\Controllers\Api\HonorController::class, 'update']);
     Route::post('/honors/delete', [\App\Http\Controllers\Api\HonorController::class, 'destroy']);
+    Route::post('/honors/delete-many', [\App\Http\Controllers\Api\HonorController::class, 'destroyMany']);
 
 });
 

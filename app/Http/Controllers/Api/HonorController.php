@@ -70,6 +70,17 @@ class HonorController extends Controller
         return response()->json(['status' => 'success']);
     }
 
+    /** Several at once; anyone but a supervisor: only those added in the last ten minutes. Answers which are gone */
+    public function destroyMany(Request $request)
+    {
+        $this->allow($request, 'delete');
+        $data = $request->validate(['ids' => 'required|array|min:1', 'ids.*' => 'integer']);
+        $honors = Honor::whereIn('id', $data['ids'])->get()->filter(fn (Honor $h) => Supervisors::canEdit($request->user(), $h->created_at));
+        Honor::whereIn('id', $honors->pluck('id'))->delete();
+
+        return response()->json(['status' => 'success', 'ids' => $honors->pluck('id')->values()]);
+    }
+
     private function allow(Request $request, string $action): void
     {
         abort_unless(RolePermissions::can($request->user(), 'honors', $action), 403, 'ليست لديك صلاحية');
