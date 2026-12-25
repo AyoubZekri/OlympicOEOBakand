@@ -35,6 +35,17 @@ class TaskTest extends TestCase
         return $over + ['title' => 'تحضير أوراق المباراة', 'kind' => 'normal', 'nature' => 'internal'];
     }
 
+    public function test_a_task_takes_up_to_1000_characters(): void
+    {
+        $this->as($this->manager());
+        $member = User::factory()->create();
+        $long = str_repeat('م', 1000);
+
+        $this->postJson('/api/tasks/create', $this->task(['title' => $long, 'assignee_id' => $member->id]))->assertSuccessful();
+        $this->assertDatabaseHas('tasks', ['title' => $long]);
+        $this->postJson('/api/tasks/create', $this->task(['title' => $long . 'م', 'assignee_id' => $member->id]))->assertStatus(422)->assertJsonValidationErrors('title');
+    }
+
     public function test_a_task_is_given_followed_and_talked_about(): void
     {
         $this->travelTo(now('Africa/Algiers')->setTime(10, 0)->utc());
