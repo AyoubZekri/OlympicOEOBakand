@@ -9,7 +9,7 @@ class Honor extends Model
 {
     public const KINDS = ['loyalty', 'motivation'];
 
-    protected $fillable = ['kind', 'is_member', 'individual_id', 'name', 'contribution', 'appreciation', 'honored_on', 'meeting_id', 'created_by'];
+    protected $fillable = ['kind', 'is_member', 'individual_id', 'name', 'contribution', 'appreciation', 'created_by'];
 
     protected $casts = ['is_member' => 'boolean'];
 
@@ -17,11 +17,5 @@ class Honor extends Model
     public function individual()
     {
         return $this->belongsTo(Individual::class);
-    }
-
-    /** The meeting they were honoured in */
-    public function meeting()
-    {
-        return $this->belongsTo(Meeting::class);
     }
 }

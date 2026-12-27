@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Honor;
 use App\Models\Individual;
-use App\Models\Meeting;
 use App\Services\RolePermissions;
 use App\Services\Supervisors;
 use Illuminate\Http\Request;
@@ -13,31 +12,29 @@ use Illuminate\Validation\Rule;
 
 /**
  * The loyalty and encouragement register (سجلّ الوفاء والتحفيز): a member of the club, or a person or an
- * organisation from outside, what they gave, the appreciation they received, and its day (or its meeting)
+ * organisation from outside, what they gave and the appreciation they received
  */
 class HonorController extends Controller
 {
-    private const WITH = ['individual:id,first_name,last_name,user_id', 'meeting:id,topic,date'];
+    private const WITH = ['individual:id,first_name,last_name'];
 
     public function index(Request $request)
     {
         $this->allow($request, 'view');
-        // A meeting moved since: its honours follow its day
-        $honors = Honor::with(self::WITH)->get()->map(fn ($h) => $this->present($h))
-            ->sort(fn ($a, $b) => [$b['date'], $b['id']] <=> [$a['date'], $a['id']])->values();
+        $honors = Honor::with(self::WITH)->orderByDesc('id')->get()->map(fn ($h) => $this->present($h));
 
         return response()->json(['status' => 'success', 'data' => $honors]);
     }
 
-    /** What the form picks from: the members and the meetings */
+    /** What the form picks from: the members */
     public function options(Request $request)
     {
         $this->allow($request, 'view');
         $members = Individual::orderBy('first_name')->orderBy('last_name')->get(['id', 'first_name', 'last_name'])
             ->map(fn ($m) => ['id' => $m->id, 'name' => $this->fullName($m)]);
-        $meetings = Meeting::orderByDesc('date')->orderByDesc('id')->get(['id', 'topic', 'date'])->map(fn ($m) => $this->meeting($m));
 
-        return response()->json(['status' => 'success', 'data' => ['members' => $members, 'meetings' => $meetings]]);
+        // «meetings»: read by the apps not updated yet
+        return response()->json(['status' => 'success', 'data' => ['members' => $members, 'meetings' => []]]);
     }
 
     public function store(Request $request)
@@ -98,8 +95,6 @@ class HonorController extends Controller
             'name' => [Rule::requiredIf(fn () => !$request->boolean('is_member')), 'nullable', 'string', 'max:255'],
             'contribution' => 'required|string|max:5000',
             'appreciation' => 'required|string|max:255',
-            'honored_on' => 'required_without:meeting_id|nullable|date',
-            'meeting_id' => 'nullable|integer|exists:department_meetings,id',
         ], [
             'kind.*' => 'اختر وفاء أو تحفيز',
             'is_member.*' => 'اختر من داخل النادي أو من خارجه',
@@ -107,13 +102,10 @@ class HonorController extends Controller
             'name.required' => 'اكتب الاسم أو المؤسسة',
             'contribution.required' => 'اكتب ماذا قدّم',
             'appreciation.required' => 'اكتب نوع التقدير',
-            'honored_on.*' => 'اختر تاريخ التكريم أو الاجتماع',
-            'meeting_id.*' => 'الاجتماع غير موجود',
         ]);
 
         $inside = $request->boolean('is_member');
         $member = $inside && !empty($data['individual_id']) ? Individual::find($data['individual_id']) : null;
-        $meeting = !empty($data['meeting_id']) ? Meeting::find($data['meeting_id']) : null;
 
         return [
             'kind' => $data['kind'],
@@ -122,8 +114,6 @@ class HonorController extends Controller
             'name' => $member ? $this->fullName($member) : ($inside ? $honor->name : trim($data['name'])),
             'contribution' => trim($data['contribution']),
             'appreciation' => trim($data['appreciation']),
-            'honored_on' => substr((string) ($meeting ? $meeting->date : $data['honored_on']), 0, 10),
-            'meeting_id' => $meeting?->id,
         ];
     }
 
@@ -132,27 +122,18 @@ class HonorController extends Controller
         return trim("{$m->first_name} {$m->last_name}");
     }
 
-    private function meeting(Meeting $m): array
-    {
-        return ['id' => $m->id, 'topic' => $m->topic, 'date' => substr((string) $m->date, 0, 10)];
-    }
-
     private function present(Honor $h): array
     {
-        $meeting = $h->meeting ? $this->meeting($h->meeting) : null;
-
         return [
             'id' => $h->id,
             'kind' => $h->kind,
             'is_member' => $h->is_member,
             'individual_id' => $h->individual_id,
             'name' => $h->individual ? $this->fullName($h->individual) : $h->name,
-            // The signed-in user is the one honoured: not alerted of it before its day
-            'mine' => (bool) $h->individual?->user_id && $h->individual->user_id == request()->user()?->id,
             'contribution' => $h->contribution,
             'appreciation' => $h->appreciation,
-            'date' => $meeting['date'] ?? substr((string) $h->honored_on, 0, 10),
-            'meeting' => $meeting,
+            // Read by the apps not updated yet (they show a day): the one it was added
+            'date' => $h->created_at?->toDateString() ?? '',
             'created_at' => $h->created_at?->toDateTimeString(),
             // Anyone but a supervisor: edited or deleted until then only (ms)
             'editable_until' => Supervisors::editableUntil(request()->user(), $h->created_at),

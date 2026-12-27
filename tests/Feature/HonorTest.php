@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\Honor;
 use App\Models\Individual;
-use App\Models\Meeting;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -36,7 +35,7 @@ class HonorTest extends TestCase
 
     private const OUTSIDE = [
         'kind' => 'loyalty', 'is_member' => false, 'name' => ' مؤسسة النور ', 'contribution' => 'عتاد رياضي',
-        'appreciation' => 'درع', 'honored_on' => '2026-12-20',
+        'appreciation' => 'درع',
     ];
 
     public function test_a_member_or_someone_from_outside_is_honoured(): void
@@ -45,15 +44,15 @@ class HonorTest extends TestCase
         $member = Individual::create(['type' => 'player', 'first_name' => 'سمير', 'last_name' => 'بلقاسم']);
 
         $this->as($user)->postJson('/api/honors/create', [])->assertStatus(422)
-            ->assertJsonValidationErrors(['kind', 'is_member', 'contribution', 'appreciation', 'honored_on']);
+            ->assertJsonValidationErrors(['kind', 'is_member', 'contribution', 'appreciation']);
         $this->as($user)->postJson('/api/honors/create', ['name' => ''] + self::OUTSIDE)->assertStatus(422)->assertJsonValidationErrors('name');
         $this->as($user)->postJson('/api/honors/create', ['is_member' => true] + self::OUTSIDE)->assertStatus(422)->assertJsonValidationErrors('individual_id');
         $this->as($user)->postJson('/api/honors/create', ['kind' => 'x'] + self::OUTSIDE)->assertStatus(422)->assertJsonValidationErrors('kind');
 
         $this->as($user)->postJson('/api/honors/create', self::OUTSIDE)->assertCreated()
-            ->assertJsonPath('data.name', 'مؤسسة النور')->assertJsonPath('data.is_member', false)->assertJsonPath('data.date', '2026-12-20');
+            ->assertJsonPath('data.name', 'مؤسسة النور')->assertJsonPath('data.is_member', false);
 
-        $id = $this->as($user)->postJson('/api/honors/create', ['is_member' => true, 'individual_id' => $member->id, 'kind' => 'motivation', 'honored_on' => '2026-12-21'] + self::OUTSIDE)
+        $id = $this->as($user)->postJson('/api/honors/create', ['is_member' => true, 'individual_id' => $member->id, 'kind' => 'motivation'] + self::OUTSIDE)
             ->assertCreated()->assertJsonPath('data.name', 'سمير بلقاسم')->json('data.id');
 
         // The latest first; the name stays when the member is deleted, and the line can still be edited
@@ -64,24 +63,6 @@ class HonorTest extends TestCase
 
         $this->as($user)->postJson('/api/honors/delete', ['id' => $id])->assertOk();
         $this->assertSame(1, Honor::count());
-    }
-
-    public function test_an_honour_in_a_meeting_has_the_meetings_day(): void
-    {
-        $user = $this->all();
-        $meeting = Meeting::create(['topic' => 'الجمعية العامة', 'date' => '2026-12-10', 'time' => '10:00', 'location' => 'المقر']);
-
-        $this->as($user)->getJson('/api/honors/options')->assertOk()->assertJsonPath('data.meetings.0.topic', 'الجمعية العامة');
-        $id = $this->as($user)->postJson('/api/honors/create', ['honored_on' => null, 'meeting_id' => $meeting->id] + self::OUTSIDE)
-            ->assertCreated()->assertJsonPath('data.date', '2026-12-10')->assertJsonPath('data.meeting.id', $meeting->id)->json('data.id');
-
-        // Moved: the honour follows it
-        $meeting->update(['date' => '2026-12-12']);
-        $this->as($user)->getJson('/api/honors')->assertJsonPath('data.0.date', '2026-12-12');
-
-        // Deleted (through the meetings page's own request): the honour stays, on its last day
-        $this->as($user)->deleteJson("/api/meetings/{$meeting->id}")->assertNoContent();
-        $this->as($user)->getJson('/api/honors')->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.meeting', null)->assertJsonPath('data.0.date', '2026-12-12');
     }
 
     public function test_several_are_deleted_at_once_the_late_ones_stay(): void

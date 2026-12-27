@@ -25,6 +25,7 @@ class AlertsController extends Controller
         '/debts', '/payments/credit',
         '/feedback/mine', '/feedback',
         '/tasks/mine', '/tasks',
+        // Asked for by the apps not updated yet
         '/honors',
     ];
 
