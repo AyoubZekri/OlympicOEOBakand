@@ -188,6 +188,8 @@ class AlertPusher
                     $meetCan['decisions'] || $meetCan['addDecisions'] ? $list($get('/decisions')) : [],
                     $meetCan, $me, array_column($myMeetings, 'id'),
                 ) : []),
+            // The honours register's reminder, at every meeting
+            $safe('meetings', fn () => $can('honors') ? $r->honorMeetings($list($get('/meetings'))) : []),
             $safe('absences', fn () => $can('absences') ? $r->absences($list($get('/absences/mine'))) : []),
             $safe('absences', fn () => $manage && $can('absences') ? $r->managerAbsences($list($get('/absences')), $can('absences', 'justify')) : []),
             $safe('matches', fn () => $can('matches') ? $r->matchNotices($list($get('/matches/mine/notices'))) : []),
